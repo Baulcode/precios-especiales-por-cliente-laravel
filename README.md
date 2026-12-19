@@ -1,58 +1,140 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Cómo implementar precios especiales por cliente en Laravel
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Proyecto de ejemplo en Laravel 13 para tiendas B2B y mayoristas: cada cliente ve y paga **su
+propio precio**. Combina grupos de clientes con un descuento general, precios especiales por
+producto para un grupo o para un cliente concreto (fijos o en porcentaje), escalas por cantidad y
+fechas de vigencia. Un resolutor central decide qué regla gana y un simulador en el panel explica
+por qué.
 
-## About Laravel
+Los importes se calculan con [brick/math](https://github.com/brick/math) (`BigDecimal`), sin
+`float` y con un redondeo coherente.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+![Precios especiales por cliente en Laravel](docs/img/portada-precios-especiales-por-cliente-laravel.png)
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Características
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- **Grupos de clientes** (Mayorista, Distribuidor…) con un descuento general sobre todo el catálogo.
+- **Precios especiales por producto** para un grupo o para un cliente, de tipo **precio fijo** o **% de descuento**.
+- **Escalas por cantidad**: una regla puede aplicarse solo a partir de N unidades (por ejemplo, 14.20 desde 50 paquetes).
+- **Fechas de vigencia** opcionales para promociones: la regla se activa y caduca sola.
+- **Dos estrategias** configurables: `prioridad` (gana la regla más específica) o `mejor_precio` (gana la más barata para el cliente).
+- **Resolutor de precios** central (`App\Precios\ResolutorPrecios`) que resuelve todo el catálogo con **una sola consulta** de reglas.
+- Catálogo con el precio de cada cliente, precio de lista tachado, porcentaje de ahorro y tabla de precios por volumen.
+- Carrito que recalcula el precio en el servidor al cambiar la cantidad, así que las escalas se aplican solas.
+- Pedidos que guardan el precio de lista, el precio aplicado y **qué regla lo dio**: cambiar o borrar reglas no altera los pedidos antiguos.
+- Panel de administración: clientes, grupos, reglas de precio y pedidos.
+- **Simulador de precios**: elige cliente, producto, cantidad y fecha y verás el precio final y, regla por regla, por qué se aplica o se descarta.
+- 27 pruebas con PHPUnit.
+- Interfaz en español con Blade y Bootstrap 5 por CDN (no hay que compilar nada).
 
-## Learning Laravel
+## Requisitos
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+- PHP 8.3 o superior con las extensiones `pdo_sqlite` y `mbstring`
+- Composer
+- SQLite (o MySQL/MariaDB si prefieres, cambiando `DB_CONNECTION` en `.env`)
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## Instalación
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+1. Clona el repositorio:
+   ```bash
+   git clone https://github.com/Baulcode/precios-especiales-por-cliente-laravel.git
+   ```
+2. Entra en la carpeta:
+   ```bash
+   cd precios-especiales-por-cliente-laravel
+   ```
+3. Instala las dependencias:
+   ```bash
+   composer install
+   ```
+4. Crea el archivo de entorno:
+   ```bash
+   cp .env.example .env
+   ```
+5. Genera la clave de la aplicación:
+   ```bash
+   php artisan key:generate
+   ```
+6. Crea la base de datos SQLite (si no existe):
+   ```bash
+   touch database/database.sqlite
+   ```
+7. Ejecuta las migraciones y carga los datos de prueba (productos, grupos, clientes y reglas):
+   ```bash
+   php artisan migrate --seed
+   ```
+8. Arranca el servidor:
+   ```bash
+   php artisan serve
+   ```
+9. Abre http://127.0.0.1:8000 en el navegador.
 
-## Agentic Development
+Usuarios de prueba (contraseña `password` en todos):
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+| Email | Perfil | Qué verás |
+|---|---|---|
+| `admin@ejemplo.com` | Administrador | Panel de clientes, grupos, simulador y pedidos |
+| `distribuidor@ejemplo.com` | Comercial Andina SAC, grupo Distribuidor (-10 %) | Precios del grupo, precios propios, escala desde 50 uds. y una promoción con fecha |
+| `mayorista@ejemplo.com` | Librería El Estudiante, grupo Mayorista (-5 %) | Descuento general, -8 % en papel desde 20 uds. y precio propio en USB desde 10 uds. |
+| `cliente@ejemplo.com` | Cliente sin grupo | Precio de lista |
 
-```bash
-composer require laravel/boost --dev
+## Uso
 
-php artisan boost:install
+### Cómo se elige el precio
+
+Para cada producto, cliente y cantidad, el resolutor reúne las reglas vigentes que cumplen la
+cantidad mínima:
+
+1. Precio especial del cliente para ese producto.
+2. Precio especial del grupo del cliente para ese producto.
+3. Descuento general del grupo.
+4. Precio de lista.
+
+Con la estrategia `prioridad` (por defecto) gana el nivel más alto de la lista y, dentro del mismo
+nivel, la regla con la cantidad mínima más alta. Con `mejor_precio` se calculan todas y gana la más
+barata (el precio de lista también compite, así que un precio especial nunca perjudica al cliente).
+
+```env
+PRECIOS_ESTRATEGIA=prioridad   # o mejor_precio
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+### Usar el resolutor en tu código
 
-## Contributing
+```php
+use App\Precios\ResolutorPrecios;
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+$precio = app(ResolutorPrecios::class)->resolver($producto, $cliente, cantidad: 50);
 
-## Code of Conduct
+$precio->precio;            // BigDecimal: precio unitario para ese cliente
+$precio->lista;             // BigDecimal: precio de lista
+$precio->descripcion;       // "Precio del grupo Distribuidor (fijo) desde 50 uds."
+$precio->porcentajeAhorro(); // "25"
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+// Todo el catálogo con una sola consulta de reglas:
+$precios = app(ResolutorPrecios::class)->paraProductos($productos, $cliente);
+```
 
-## Security Vulnerabilities
+### Administrar reglas
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+- **Clientes › Precios**: asigna el grupo del cliente y añade sus precios propios.
+- **Grupos**: crea grupos, define su descuento general y sus precios por producto.
+- **Simulador**: comprueba qué precio pagará un cliente antes de publicar una regla.
 
-## License
+### Pruebas
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+```bash
+php artisan test
+```
+
+## Artículos relacionados
+
+| Artículo | Enlace |
+|---|---|
+| Cómo implementar un checkout de una sola página en Laravel 12 | https://www.baulphp.com/blog/checkout-una-sola-pagina-laravel-12/ |
+| Laravel vs Shopify vs WooCommerce: ¿cuál elegir para tu ecommerce? | https://www.baulphp.com/blog/laravel-vs-shopify-vs-woocommerce/ |
+| Cómo consumir APIs externas en Laravel con HTTP Client | https://www.baulphp.com/blog/consumir-apis-externas-laravel-http-client/ |
+| Factura PDF en Laravel con DomPDF: encabezado, tablas y logotipo | https://www.baulphp.com/download/factura-pdf-laravel/ |
+
+## Licencia
+
+Proyecto de código abierto bajo la licencia [MIT](https://opensource.org/licenses/MIT).
